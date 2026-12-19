@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Directions app</title>
+<meta name="claude:search" content="A phone route planner. It compares the highway with back roads using live traffic, follows the driver's own rules from a settings screen, shows the chosen route on a map with its minutes and arrival time, and opens it in Google Maps. It can also log driving speeds. A preview runs on an invented sample city. Also called a navigation app, like Waze.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://api.tomtom.com; connect-src https://api.tomtom.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin"><meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Directions"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@500;600;700;800&display=swap">
+<link rel="stylesheet" href="lib/leaflet.css"><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="map"></div>
+<div id="badge" hidden><div id="badgeText">Sample city, made-up traffic</div><div id="scene"></div></div>
+<div id="tools">
+  <button class="round" id="bSettings" aria-label="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
+  <button class="round" id="bMe" aria-label="Show where I am"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg></button>
+  <button class="round" id="bLog" aria-label="Log my driving speeds"><svg class="i" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0M12 14l4-5"/></svg></button>
+</div>
+
+<section class="sheet" id="home">
+  <button id="where"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>Where to?</button>
+  <div class="pair">
+    <button class="big" id="bHome"><svg class="i" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M6 9v11h12V9"/></svg><span>Home</span></button>
+    <button class="big" id="bWork"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M8 8V4h8v4M3 13h18"/></svg><span>Work</span></button>
+  </div>
+  <div id="recent"></div>
+</section>
+
+<section class="sheet" id="wait" hidden><div class="top"><div><div style="font-size:22px;font-weight:800">Checking live traffic</div><p class="sub">Highway first, then the back roads if it’s slow.</p></div><div class="spin"></div></div></section>
+
+<section class="sheet" id="plan" hidden>
+  <div class="top"><div><div class="mins"><span id="mins"></span> <small>min</small></div><div class="arr" id="arr"></div></div>
+    <button class="round" id="bClose" aria-label="Close this route" style="box-shadow:none;background:var(--soft)"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="head"></div><p id="line"></p><p id="sideLine"></p>
+  <a class="solid" id="go" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 20 21l-8-4-8 4z"/></svg>Go</a>
+  <div class="three"><button class="soft" id="bRead">Read it out</button><button class="soft" id="bTurns" aria-expanded="false">Turns</button><button class="soft" id="bAgain">Check again</button></div>
+  <div id="bars"></div>
+  <p class="sub" id="note"></p>
+  <div id="turns" hidden></div>
+</section>
+
+<section class="page" id="search" hidden>
+  <div class="bar"><button class="back" data-home aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><h1>Where to?</h1></div>
+  <form class="find" id="fFind"><input type="search" id="q" placeholder="Address or place" autocomplete="off" enterkeyhint="search" aria-label="Address or place"><button class="solid">Find</button></form>
+  <div id="hits"></div>
+</section>
+
+<section class="page" id="settings" hidden>
+  <div class="bar"><button class="back" data-home aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><h1>Settings</h1></div>
+  <h2>Highway rules</h2>
+  <div class="slide"><label for="slowMin"><span>Look at back roads when the highway is slower than normal by more than</span><output></output></label><input type="range" id="slowMin" min="3" max="30"></div>
+  <div class="slide"><label for="minSave"><span>Switch only if back roads save at least</span><output></output></label><input type="range" id="minSave" min="1" max="15"></div>
+  <div class="slide"><label for="normal">“Normal” means</label><select id="normal" style="margin-top:8px"><option value="empty">No traffic at all</option><option value="usual">Usual for this time of day</option></select></div>
+  <h2>Off the highway</h2>
+  <div class="row"><div><label for="side">Stay off busy main roads</label><small>Takes the side streets around slow stretches and the intersections on them</small></div><input type="checkbox" id="side"></div>
+  <div class="slide"><label for="sideExtra"><span>Side streets can take longer by up to</span><output></output></label><input type="range" id="sideExtra" min="0" max="10"></div>
+  <div class="slide"><label for="busySec"><span>A road is busy once it holds you up for</span><output></output></label><input type="range" id="busySec" min="15" max="180" step="15"></div>
+  <div class="row"><div><label for="tolls">Avoid toll roads</label><small>Keeps you off the 407</small></div><input type="checkbox" id="tolls"></div>
+  <h2>Spots to stay away from</h2>
+  <p class="sub">Press and hold the map to mark an intersection you hate. Up to 4.</p><div id="spots"></div>
+  <h2>Home and work</h2>
+  <div class="slide"><label for="homeText">Home address</label><input type="text" id="homeText" autocomplete="off" style="margin-top:8px"></div>
+  <div class="slide"><label for="workText">Work address</label><input type="text" id="workText" autocomplete="off" style="margin-top:8px"></div>
+  <h2>Google Maps</h2>
+  <div class="slide"><label for="pins"><span>Most stops used to hold it to our route</span><output></output></label><input type="range" id="pins" min="1" max="9"><p class="sub">More stops follow the side streets closer. Google Maps treats each one as a stop on the way.</p></div>
+  <h2>My road data</h2>
+  <div class="stats" id="stats"></div><p class="sub">Speeds you log stay on this phone. They don’t change the routes yet.</p>
+  <div class="pair"><button class="soft" id="bExport">Save as a file</button><button class="soft" id="bWipe">Delete it all</button></div>
+  <h2>Look and voice</h2>
+  <div class="row"><div><label for="night">Night colours</label></div><input type="checkbox" id="night"></div>
+  <div class="row"><div><label for="speak">Read the choice out loud</label><small>Says the pick when the check finishes</small></div><input type="checkbox" id="speak"></div>
+  <div id="liveKey"><h2>TomTom key</h2>
+  <form id="fKey"><input type="password" id="apikey" placeholder="Paste your key" autocomplete="off" aria-label="TomTom key"><div class="pair"><button class="solid">Save and test</button><button type="button" class="soft" id="bForget">Remove key</button></div></form>
+  <p class="sub" id="used"></p></div>
+</section>
+
+<section class="page" id="drive" hidden>
+  <div><h1 style="margin:0;font-size:26px">Logging this drive</h1><p id="dmsg" style="color:#b6bbbf">Waiting for GPS</p></div>
+  <div><div id="speed">0</div><div style="font-size:26px">km/h</div></div>
+  <div class="nums"><div><b id="dkm">0.0</b><small>km</small></div><div><b id="dmin">0</b><small>minutes</small></div><div><b id="dn">0</b><small>points saved</small></div></div>
+  <button id="stop">Stop and save</button>
+</section>
+<div id="toast" role="status" hidden></div>
+<script src="lib/leaflet.js"></script><script src="engine.js"></script><script src="sample.js"></script><script src="app.js"></script>
+</body></html>
