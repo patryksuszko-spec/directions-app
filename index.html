@@ -3,15 +3,13 @@
 <title>Directions app</title>
 <meta name="claude:search" content="A phone route planner. It compares the highway with back roads using live traffic, follows the driver's own rules from a settings screen, shows the chosen route on a map with its minutes and arrival time, and opens it in Google Maps. It can also log driving speeds. A preview runs on an invented sample city. Also called a navigation app, like Waze.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://api.tomtom.com; connect-src https://api.tomtom.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https://api.tomtom.com; connect-src https://api.tomtom.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types default; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin"><meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Directions"><meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@500;600;700;800&display=swap">
 <link rel="stylesheet" href="lib/leaflet.css"><link rel="stylesheet" href="style.css"></head>
 <body>
-<div id="map"></div>
+<div id="map"></div><div id="credit"></div>
 <div id="badge" hidden><div id="badgeText">Sample city, made-up traffic</div><div id="scene"></div></div>
 <div id="tools">
   <button class="round" id="bSettings" aria-label="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
@@ -28,11 +26,11 @@
   <div id="recent"></div>
 </section>
 
-<section class="sheet" id="wait" hidden><div class="top"><div><div style="font-size:22px;font-weight:800">Checking live traffic</div><p class="sub">Highway first, then the back roads if it’s slow.</p></div><div class="spin"></div></div></section>
+<section class="sheet" id="wait" hidden><div class="top"><div><div class="big-line">Checking live traffic</div><p class="sub">Highway first, then the back roads if it’s slow.</p></div><div class="spin"></div></div></section>
 
 <section class="sheet" id="plan" hidden>
   <div class="top"><div><div class="mins"><span id="mins"></span> <small>min</small></div><div class="arr" id="arr"></div></div>
-    <button class="round" id="bClose" aria-label="Close this route" style="box-shadow:none;background:var(--soft)"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <button class="round flat" id="bClose" aria-label="Close this route"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <div id="head"></div><p id="line"></p><p id="sideLine"></p>
   <a class="solid" id="go" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 20 21l-8-4-8 4z"/></svg>Go</a>
   <div class="three"><button class="soft" id="bRead">Read it out</button><button class="soft" id="bTurns" aria-expanded="false">Turns</button><button class="soft" id="bAgain">Check again</button></div>
@@ -52,7 +50,7 @@
   <h2>Highway rules</h2>
   <div class="slide"><label for="slowMin"><span>Look at back roads when the highway is slower than normal by more than</span><output></output></label><input type="range" id="slowMin" min="3" max="30"></div>
   <div class="slide"><label for="minSave"><span>Switch only if back roads save at least</span><output></output></label><input type="range" id="minSave" min="1" max="15"></div>
-  <div class="slide"><label for="normal">“Normal” means</label><select id="normal" style="margin-top:8px"><option value="empty">No traffic at all</option><option value="usual">Usual for this time of day</option></select></div>
+  <div class="slide"><label for="normal">“Normal” means</label><select id="normal" class="gap"><option value="empty">No traffic at all</option><option value="usual">Usual for this time of day</option></select></div>
   <h2>Off the highway</h2>
   <div class="row"><div><label for="side">Stay off busy main roads</label><small>Takes the side streets around slow stretches and the intersections on them</small></div><input type="checkbox" id="side"></div>
   <div class="slide"><label for="sideExtra"><span>Side streets can take longer by up to</span><output></output></label><input type="range" id="sideExtra" min="0" max="10"></div>
@@ -61,8 +59,8 @@
   <h2>Spots to stay away from</h2>
   <p class="sub">Press and hold the map to mark an intersection you hate. Up to 4.</p><div id="spots"></div>
   <h2>Home and work</h2>
-  <div class="slide"><label for="homeText">Home address</label><input type="text" id="homeText" autocomplete="off" style="margin-top:8px"></div>
-  <div class="slide"><label for="workText">Work address</label><input type="text" id="workText" autocomplete="off" style="margin-top:8px"></div>
+  <div class="slide"><label for="homeText">Home address</label><input type="text" id="homeText" autocomplete="off" class="gap"></div>
+  <div class="slide"><label for="workText">Work address</label><input type="text" id="workText" autocomplete="off" class="gap"></div>
   <h2>Google Maps</h2>
   <div class="slide"><label for="pins"><span>Most stops used to hold it to our route</span><output></output></label><input type="range" id="pins" min="1" max="9"><p class="sub">More stops follow the side streets closer. Google Maps treats each one as a stop on the way.</p></div>
   <h2>My road data</h2>
@@ -77,11 +75,11 @@
 </section>
 
 <section class="page" id="drive" hidden>
-  <div><h1 style="margin:0;font-size:26px">Logging this drive</h1><p id="dmsg" style="color:#b6bbbf">Waiting for GPS</p></div>
-  <div><div id="speed">0</div><div style="font-size:26px">km/h</div></div>
+  <div><h1 class="dt">Logging this drive</h1><p id="dmsg">Waiting for GPS</p></div>
+  <div><div id="speed">0</div><div class="dt">km/h</div></div>
   <div class="nums"><div><b id="dkm">0.0</b><small>km</small></div><div><b id="dmin">0</b><small>minutes</small></div><div><b id="dn">0</b><small>points saved</small></div></div>
   <button id="stop">Stop and save</button>
 </section>
 <div id="toast" role="status" hidden></div>
-<script src="lib/leaflet.js"></script><script src="engine.js"></script><script src="sample.js"></script><script src="app.js"></script>
+<script src="guard.js"></script><script src="lib/leaflet.js"></script><script src="engine.js"></script><script src="sample.js"></script><script src="app.js"></script>
 </body></html>

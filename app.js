@@ -5,8 +5,21 @@
     set(k, v) { try { localStorage.setItem('directions.' + k, JSON.stringify(v)); } catch { toast('This phone wouldn’t save that'); } }
   };
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-  let S = { ...Engine.DEFAULTS, homeText: '', workText: '', night: false, speak: false, ...store.get('settings', {}) };
-  let key = PREVIEW ? '' : store.get('key', ''), me = null, plan = null, shown = null, run = 0, askFor = null;
+  // Saved settings are checked on the way in, so a damaged or planted value can't reach the rules
+  const LIMITS = { slowMin: [3, 30], minSave: [1, 15], sideExtra: [0, 10], busySec: [15, 180], pins: [1, 9] };
+  const coord = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 85 && Math.abs(p.lon) <= 180;
+  function clean(v) {
+    const d = { ...Engine.DEFAULTS, homeText: '', workText: '', night: false, speak: false }, o = { ...d }; if (!v || typeof v !== 'object') return o;
+    for (const [k, [lo, hi]] of Object.entries(LIMITS)) if (Number.isFinite(v[k])) o[k] = Math.min(hi, Math.max(lo, Math.round(v[k])));
+    for (const k of ['side', 'tolls', 'night', 'speak']) if (typeof v[k] === 'boolean') o[k] = v[k];
+    for (const k of ['homeText', 'workText']) if (typeof v[k] === 'string') o[k] = v[k].slice(0, 200);
+    if (v.normal === 'usual') o.normal = 'usual';
+    if (Array.isArray(v.spots)) o.spots = v.spots.filter(coord).slice(0, 4).map(p => ({ lat: p.lat, lon: p.lon }));
+    return o;
+  }
+  const goodKey = k => typeof k === 'string' && /^[\w-]{16,128}$/.test(k);
+  let S = clean(store.get('settings', null));
+  let key = PREVIEW ? '' : [store.get('key', '')].filter(goodKey)[0] || '', me = null, plan = null, shown = null, run = 0, askFor = null;
   const live = () => !!key;
   const saveS = () => store.set('settings', S);
   let tt; function toast(t, ms = 4200) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('toast').hidden = true, ms); }
@@ -15,11 +28,20 @@
   // ---------- TomTom ----------
   const fail = (code, msg, fatal) => Object.assign(new Error(msg), { code, fatal });
   function count(kind) { const m = new Date().toLocaleDateString('en-CA').slice(0, 7), u = store.get('used', {}); const n = u.m === m ? u : { m, route: 0, search: 0 }; n[kind]++; store.set('used', n); }
+  // A brake, so a fault or a stuck button can't burn through the free plan
+  const recentCalls = [];
+  function brake(kind) {
+    const u = store.get('used', {}), m = new Date().toLocaleDateString('en-CA').slice(0, 7), now = Date.now();
+    while (recentCalls.length && now - recentCalls[0] > 60000) recentCalls.shift();
+    if (recentCalls.length >= 40) throw fail('LIMIT', 'That’s a lot of checks at once. Wait a minute and try again.', true);
+    if (u.m === m && u[kind] >= { route: 19500, search: 2450 }[kind]) throw fail('LIMIT', 'You’re at this month’s free TomTom limit, so the app stopped itself.', true);
+    recentCalls.push(now);
+  }
   async function tomtom(path, params, body, kind) {
     const u = new URL('https://api.tomtom.com/' + path); for (const [k, v] of params) u.searchParams.append(k, v); u.searchParams.set('key', key);
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000); let r;
-    if (kind) count(kind);
-    try { r = await fetch(u, { signal: stop.signal, referrerPolicy: 'strict-origin', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }); }
+    if (kind) { brake(kind); count(kind); }
+    try { r = await fetch(u, { signal: stop.signal, referrerPolicy: 'strict-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }); }
     catch { throw fail('NET', 'Can’t reach TomTom. Check your signal and try again.', true); } finally { clearTimeout(timer); }
     if (r.status === 401 || r.status === 403) throw fail('KEY', 'TomTom didn’t accept the key. Check it in Settings.', true);
     if (r.status === 429) throw fail('LIMIT', 'TomTom’s request limit is reached. Try again in a bit.', true);
@@ -30,20 +52,22 @@
     if (!live()) { await new Promise(r => setTimeout(r, 130)); return Sample.route({ traffic, avoid, alts, body }); }
     const p = [['traffic', traffic], ['travelMode', 'car'], ['routeType', 'fastest'], ['computeTravelTimeFor', 'all'], ['sectionType', 'motorway'], ['sectionType', 'traffic'], ['instructionsType', 'text'], ['language', 'en-US'], ...avoid.map(a => ['avoid', a])];
     if (alts) p.push(['maxAlternatives', alts]);
-    return (await tomtom(`routing/1/calculateRoute/${from.join(',')}:${to.join(',')}/json`, p, body, 'route')).routes || [];
+    const routes = (await tomtom(`routing/1/calculateRoute/${from.join(',')}:${to.join(',')}/json`, p, body, 'route')).routes;
+    const num = n => Number.isFinite(n) && n >= 0 && n < 1e7;   // drop anything that isn't a sane route
+    return (Array.isArray(routes) ? routes : []).slice(0, 6).filter(r => num(r?.summary?.travelTimeInSeconds) && Array.isArray(r.legs) && r.legs.every(l => Array.isArray(l.points) && l.points.every(q => coord({ lat: q.latitude, lon: q.longitude }))) && r.legs.reduce((t, l) => t + l.points.length, 0) > 1)
+      .map(r => { const n = r.legs.reduce((t, l) => t + l.points.length, 0); return { ...r, sections: (Array.isArray(r.sections) ? r.sections : []).filter(x => Number.isInteger(x.startPointIndex) && Number.isInteger(x.endPointIndex) && x.startPointIndex >= 0 && x.endPointIndex < n && x.startPointIndex <= x.endPointIndex) }; });
   } };
   async function find(q) {
     const p = [['limit', 8], ['countrySet', 'CA,US'], ['language', 'en-US']]; if (me) p.push(['lat', me[0]], ['lon', me[1]]);
     const j = await tomtom(`search/2/search/${encodeURIComponent(q)}.json`, p, null, 'search');
-    return (j.results || []).filter(r => r.position).map(r => ({ name: r.poi?.name || r.address?.freeformAddress || q, sub: r.poi ? r.address?.freeformAddress || '' : '', to: [(r.entryPoints?.find(e => e.type === 'main') || r).position.lat, (r.entryPoints?.find(e => e.type === 'main') || r).position.lon] }));
+    return (Array.isArray(j.results) ? j.results : []).slice(0, 8).filter(r => coord(r.position) && (r.entryPoints || []).every(e => coord(e.position))).map(r => ({ name: String(r.poi?.name || r.address?.freeformAddress || q).slice(0, 120), sub: r.poi ? r.address?.freeformAddress || '' : '', to: [(r.entryPoints?.find(e => e.type === 'main') || r).position.lat, (r.entryPoints?.find(e => e.type === 'main') || r).position.lon] }));
   }
 
   // ---------- Map ----------
   const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([43.70, -79.45], 12);
-  const credit = L.control.attribution({ position: 'bottomleft', prefix: '<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>' }).addTo(map);
-  let base = L.layerGroup().addTo(map), over = L.layerGroup().addTo(map), marks = L.layerGroup().addTo(map), meMark, creditText = '';
+  let base = L.layerGroup().addTo(map), over = L.layerGroup().addTo(map), marks = L.layerGroup().addTo(map), meMark;
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  const setCredit = t => { if (creditText) credit.removeAttribution(creditText); creditText = t; credit.addAttribution(t); };
+  const setCredit = t => $('credit').replaceChildren(el('a', { href: 'https://leafletjs.com', target: '_blank', rel: 'noopener', textContent: 'Leaflet' }), ' | ' + t);
   function drawBase() {
     base.clearLayers(); document.documentElement.toggleAttribute('data-night', S.night);
     $('badge').hidden = live();
@@ -52,7 +76,7 @@
       L.tileLayer(`https://api.tomtom.com/map/1/tile/basic/${S.night ? 'night' : 'main'}/{z}/{x}/{y}.png?tileSize=512&key=${k}`, o).addTo(base);
       L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/${S.night ? 'relative0-dark' : 'relative0'}/{z}/{x}/{y}.png?tileSize=512&key=${k}`, { ...o, opacity: .75 }).addTo(base);
       setCredit('© TomTom');
-      tomtom('map/2/copyrights/caption.json', []).then(j => { const t = el('span', { textContent: j.copyrightsCaption || '© TomTom' }).innerHTML; setCredit(t); }).catch(() => { });
+      tomtom('map/2/copyrights/caption.json', []).then(j => setCredit(String(j.copyrightsCaption || '© TomTom').slice(0, 200))).catch(() => { });
       return;
     }
     setCredit('Invented sample map');
@@ -64,7 +88,7 @@
     for (const c of order) for (const e of Sample.edges) if (e.cls === c) L.polyline(ll(e), { ...o, weight: w[c], color: css('--road') }).addTo(base);
     for (const e of Sample.edges) if (e.cls === 'hwy' || e.cls === 'main') { const q = Sample.live(e) / e.kmh; L.polyline(ll(e), { ...o, weight: e.cls === 'hwy' ? 6 : 4, color: q < .35 ? '#d63a2a' : q < .75 ? '#f0961e' : '#4fa564' }).addTo(base); }
   }
-  const pin = (p, c, s) => L.marker(p, { interactive: false, icon: L.divIcon({ className: '', html: `<div class="${c}" style="position:relative"></div>`, iconSize: [s, s], iconAnchor: [s / 2, s / 2] }) });
+  const pin = (p, c, s) => L.marker(p, { interactive: false, icon: L.divIcon({ className: '', html: el('div', { className: c + ' mk' }), iconSize: [s, s], iconAnchor: [s / 2, s / 2] }) });
   function drawSpots() { marks.clearLayers(); S.spots.forEach(p => pin([p.lat, p.lon], 'spot', 30).addTo(marks)); }
   function drawMe(p) { me = p; if (meMark) meMark.setLatLng(p); else meMark = pin(p, 'me', 24).addTo(map); }
   function fit(pts) {
@@ -167,7 +191,7 @@
     S.spots = [...S.spots, { lat: e.latlng.lat, lon: e.latlng.lng }]; saveS(); drawSpots(); toast('Marked. Routes will stay away from here.'); if (plan) start(plan.dest);
   });
   $('fKey').onsubmit = async e => {
-    e.preventDefault(); const was = key, k = $('apikey').value.trim(); if (!k) return; key = k; toast('Testing the key', 20000);
+    e.preventDefault(); const was = key, k = $('apikey').value.trim(); if (!k) return; if (!goodKey(k)) return toast('That doesn’t look like a TomTom key. Copy it again.'); key = k; toast('Testing the key', 20000);
     try { await tomtom('routing/1/calculateRoute/43.7,-79.45:43.65,-79.38/json', [['traffic', true]], null, 'route'); store.set('key', k); $('apikey').value = ''; plan = null; over.clearLayers(); drawBase(); drawRecent(); toast('Key works. You’re on live traffic.'); view('home'); locate().then(p => map.setView(p, 14)).catch(x => toast(x.message, 7000)); }
     catch (x) { key = was; toast(x.message, 7000); }
   };
