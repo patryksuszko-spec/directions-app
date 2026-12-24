@@ -9,7 +9,7 @@ const Engine = (() => {
     busySec: 30,      // a stretch counts as busy from this many seconds of delay
     tolls: true,      // avoid tolls
     normal: 'empty',  // 'empty' = no traffic at all, 'usual' = usual for this time of day
-    pins: 6,          // most pins sent to Google Maps
+    pins: 9,          // most pins sent to Google Maps
     spots: []         // places the driver marked to stay away from: {lat, lon}
   };
   const dist = (a, b) => {
