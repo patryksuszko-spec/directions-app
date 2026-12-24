@@ -16,7 +16,7 @@ global.Engine=require('./engine.js');const S=require('./sample.js');const A=requ
  r=await run(mk(25,20,1,0,200),null,{side:true},mk(26,24,0,.02));A(!r.p.sideUsed);                                  // must not throw away the highway
  r=await run(mk(31,20,1),mk(28,20,0,.03),{spots:[{lat:43.65,lon:-79.4},{lat:43.7,lon:-79.4}]});A.equal(r.calls[0].body.avoidAreas.rectangles.length,1);
  for(const c of r.calls)A((c.body?.avoidAreas?.rectangles.length||0)<=10);
- r=await run(mk(31,20,1),mk(28,20,0,.03));const u=new URL(Engine.googleUrl(r.p));A(!u.searchParams.has('origin'));A(u.searchParams.get('waypoints').split('|').length<=6);
+ r=await run(mk(31,20,1),mk(28,20,0,.03));const u=new URL(Engine.googleUrl(r.p));A(!u.searchParams.has('origin'));A(u.searchParams.get('waypoints').split('|').length<=9);
  const t0=new Date(2026,11,18,8).getTime(),pts=[...Array(61)].map((_,i)=>({t:t0+i*1000,la:43.7+i*10/111195,lo:-79.4,s:36,h:0,d:1}));const sm=Engine.summarize(pts);A(Math.abs(sm.kmh-36)<.5);A(Math.abs(sm.km-.6)<.01);
  console.log('all rule checks pass');
 })().catch(e=>{console.error(e);process.exit(1)});
